@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import AppShell from '@/components/AppShell';
 import ServiceWorkerRegister from '@/components/ServiceWorkerRegister';
+import StylesheetGuard from '@/components/StylesheetGuard';
 import { readDisplayCurrency } from '@/lib/currency';
 import { readTheme } from '@/lib/theme';
 
@@ -32,6 +33,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     // data-theme มาจากคุกกี้ที่ ThemeToggle ตั้งไว้ (light/dark เท่านั้น) — เรนเดอร์จาก server เลยไม่มีการกะพริบธีม (FOUC)
     <html lang="th" suppressHydrationWarning data-theme={theme}>
       <body>
+        <StylesheetGuard />
         <ServiceWorkerRegister />
         <AppShell displayCurrency={displayCurrency} theme={theme}>
           {children}

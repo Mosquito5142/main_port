@@ -26,6 +26,11 @@ const nextConfig = {
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
         ],
       },
+      {
+        // sw.js ต้องไม่ถูกแคช ไม่งั้นแก้ service worker แล้วเบราว์เซอร์ยังใช้ตัวเก่าที่แคชไฟล์เพี้ยนอยู่ต่อ
+        source: '/sw.js',
+        headers: [{ key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' }],
+      },
     ];
   },
 };

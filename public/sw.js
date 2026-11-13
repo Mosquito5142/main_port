@@ -1,7 +1,7 @@
 // Service worker ของ GreenPort — ทำให้เปิดจากมือถือแบบ "เพิ่มไปหน้าจอโฮม" ได้
 // และใช้งานพื้นฐานได้ตอนเน็ตหลุด (เห็นหน้าที่เคยเปิด/ข้อมูลล่าสุดที่เคยดึงไว้)
 // อัปเดตเลขเวอร์ชันทุกครั้งที่แก้ไฟล์นี้ เพื่อบังคับให้แคชเก่าถูกล้าง
-const VERSION = 'gp-v2';
+const VERSION = 'gp-v3';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const API_CACHE = `${VERSION}-api`;
@@ -48,21 +48,17 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          // กันแคชเพี้ยน: ถ้าโดน middleware เด้งไป /login (ยังไม่ล็อกอิน/เซสชันหมดอายุ)
-          // ห้ามเอาหน้า login ไปแคชทับไว้ใต้คีย์ของหน้าที่ขอจริง (เช่น '/', '/trades')
-          // ไม่งั้นพอล็อกอินสำเร็จ หน้านั้นจะโหลดหน้า login เก่าจากแคชแทนของจริง
-          const isLoginPage = new URL(res.url).pathname === '/login';
-          if (!isLoginPage) {
+          // แคชเฉพาะหน้า HTML จริงที่ได้ 200 เท่านั้น — ไม่แคช redirect (เด้งไป /login ตอนเซสชันหมด),
+          // หน้า error 4xx/5xx หรือหน้า login เอง ไม่งั้นตอนเน็ตกระตุกจะได้หน้าเพี้ยนกลับมาแทนของจริง
+          if (isCacheableHtml(res)) {
             const copy = res.clone();
             caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
           }
           return res;
         })
-        .catch(
-          () =>
-            caches.match(request).then((cached) => cached) ||
-            caches.match(OFFLINE_URL)
-        )
+        // เดิมเขียน `caches.match(...).then(...) || caches.match(OFFLINE_URL)` ซึ่ง || ไม่เคยทำงาน
+        // (Promise เป็น truthy เสมอ) — ไม่มีแคชเมื่อไหร่ได้ undefined แล้วเบราว์เซอร์ขึ้นหน้า error แทน offline.html
+        .catch(async () => (await caches.match(request)) || (await caches.match(OFFLINE_URL)) || Response.error())
     );
     return;
   }
@@ -89,15 +85,31 @@ self.addEventListener('fetch', (event) => {
     /\.(png|jpg|jpeg|svg|webp|ico|woff2?)$/.test(url.pathname)
   ) {
     event.respondWith(
-      caches.match(request).then(
-        (cached) =>
-          cached ||
-          fetch(request).then((res) => {
+      caches.match(request).then((cached) => {
+        // แคชเก่าจาก gp-v2 อาจมี 404 ค้างอยู่ — ถ้าเจอของที่ไม่ใช่ 200 ให้ทิ้งแล้วไปโหลดใหม่จากเน็ต
+        if (cached && cached.ok) return cached;
+        return fetch(request).then((res) => {
+          // ต้นเหตุ "เว็บขึ้นมาไม่มี CSS": เดิมแคชทุกคำตอบรวมถึง 404 — พอ deploy ใหม่แล้ว
+          // หน้าเก่าขอไฟล์ CSS hash เดิมที่ Vercel ไม่มีแล้ว SW จะจำ 404 นั้นไว้ถาวร
+          // ต่อไปนี้แคชเฉพาะ 200 เท่านั้น
+          if (res.ok && res.status === 200) {
             const copy = res.clone();
             caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
-            return res;
-          })
-      )
+          }
+          return res;
+        });
+      })
     );
   }
 });
+
+/** หน้า HTML ที่ควรเก็บไว้ดูตอนออฟไลน์: 200 จริง, ไม่ผ่าน redirect, เป็น text/html และไม่ใช่หน้า login */
+function isCacheableHtml(res) {
+  if (!res || !res.ok || res.status !== 200 || res.type !== 'basic' || res.redirected) return false;
+  if (!(res.headers.get('content-type') || '').includes('text/html')) return false;
+  try {
+    return new URL(res.url).pathname !== '/login';
+  } catch {
+    return false;
+  }
+}
